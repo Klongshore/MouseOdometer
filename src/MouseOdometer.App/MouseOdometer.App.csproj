@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- Lets the app build on Linux/macOS too; it still only runs on Windows. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>odometer.ico</ApplicationIcon>
+    <AssemblyName>MouseOdometer</AssemblyName>
+    <RootNamespace>MouseOdometer.App</RootNamespace>
+    <!-- Plain DllImport keeps the hook delegate marshalling simple. -->
+    <NoWarn>$(NoWarn);SYSLIB1054</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\MouseOdometer.Core\MouseOdometer.Core.csproj" />
+  </ItemGroup>
+</Project>
