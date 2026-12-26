@@ -67,9 +67,9 @@ Your totals are saved every minute, and when you exit, sleep or sign out, to
 
 ## What was and wasn't tested
 
-The app was built on Linux, where the MSTest and Moq tests of its core logic run. **It hasn't been run on
-Windows yet**, so the windows, tray icon, mouse hook and monitor size lookup
-haven't been tried on a real PC. Please treat the first session as a trial.
+The app was built on Linux, where the MSTest and Moq tests of its core logic run. It has also been run on a
+Windows PC, and it works. The automated tests cover only the core logic, not the windows, tray icon,
+mouse hook or monitor size lookup.
 
 ## Build from source
 
