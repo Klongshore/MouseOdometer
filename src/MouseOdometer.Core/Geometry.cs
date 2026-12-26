@@ -8,6 +8,10 @@ public readonly record struct PixelRect(int Left, int Top, int Right, int Bottom
 {
     public bool IsEmpty => Right <= Left || Bottom <= Top;
 
+    public int Width => Right - Left;
+
+    public int Height => Bottom - Top;
+
     /// <summary>Moves a point onto the nearest pixel inside this rectangle.</summary>
     public PixelPoint Clamp(PixelPoint point) => IsEmpty
         ? point

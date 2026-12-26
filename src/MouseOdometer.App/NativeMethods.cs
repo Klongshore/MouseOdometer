@@ -6,6 +6,7 @@ internal static class NativeMethods
 {
     public const int WH_MOUSE_LL = 14;
     public const int WM_MOUSEMOVE = 0x0200;
+    public const int WM_MOUSEWHEEL = 0x020A;
     public const uint LLMHF_INJECTED = 0x00000001;
     public const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
     public const int MDT_RAW_DPI = 2;

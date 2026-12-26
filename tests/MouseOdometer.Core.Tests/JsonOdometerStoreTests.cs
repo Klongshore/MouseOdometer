@@ -67,6 +67,38 @@ public sealed class JsonOdometerStoreTests
     }
 
     [TestMethod]
+    public void SavedPages_LoadedByANewStore_ComeBackUnchanged()
+    {
+        var pages = new Dictionary<DateOnly, double> { [new DateOnly(2026, 12, 25)] = 12.0556, [new DateOnly(2026, 12, 26)] = 3 };
+        new JsonOdometerStore(_path).Save(new OdometerSnapshot(DistanceUnit.Miles, new Dictionary<DateOnly, double>(), DailyPages: pages));
+
+        CollectionAssert.AreEquivalent(pages.ToList(), new JsonOdometerStore(_path).Load().DailyPages!.ToList());
+    }
+
+    [TestMethod]
+    public void FileFromBeforeScrolling_LoadedAndSavedAgain_KeepsItsDaysUnitAndTrip()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+        File.WriteAllText(_path, """
+            {
+              "Version": 1,
+              "Unit": "Kilometers",
+              "DailyMeters": { "2026-12-14": 12.5, "2026-12-24": 900.25 },
+              "Trip": { "RouteId": "route-66", "MetersAtStart": 10.5, "StartedOn": "2026-12-15" }
+            }
+            """);
+        var store = new JsonOdometerStore(_path);
+
+        store.Save(store.Load() with { DailyPages = new Dictionary<DateOnly, double> { [new DateOnly(2026, 12, 26)] = 2 } });
+
+        var loaded = store.Load();
+        Assert.AreEqual(
+            (DistanceUnit.Kilometers, new TripState("route-66", 10.5, new DateOnly(2026, 12, 15)), 12.5, 900.25, 2, 2.0),
+            (loaded.Unit, loaded.Trip, loaded.DailyMeters[new DateOnly(2026, 12, 14)], loaded.DailyMeters[new DateOnly(2026, 12, 24)],
+                loaded.DailyMeters.Count, loaded.DailyPages![new DateOnly(2026, 12, 26)]));
+    }
+
+    [TestMethod]
     public void SavedDays_WrittenToDisk_UseYearMonthDayKeys()
     {
         new JsonOdometerStore(_path).Save(new OdometerSnapshot(

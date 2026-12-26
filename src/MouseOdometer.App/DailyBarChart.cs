@@ -6,8 +6,8 @@ namespace MouseOdometer.App;
 /// <summary>A small bar chart of the last couple of weeks, today's bar highlighted.</summary>
 internal sealed class DailyBarChart : Control
 {
-    private IReadOnlyList<DayTotal> _days = Array.Empty<DayTotal>();
-    private DistanceUnit _unit;
+    private IReadOnlyList<DayAmount> _days = Array.Empty<DayAmount>();
+    private Func<double, string> _format = amount => amount.ToString(CultureInfo.CurrentCulture);
     private DateOnly _today;
 
     public DailyBarChart()
@@ -17,10 +17,10 @@ internal sealed class DailyBarChart : Control
         BackColor = SystemColors.Window;
     }
 
-    public void SetData(IReadOnlyList<DayTotal> days, DistanceUnit unit, DateOnly today)
+    public void SetData(IReadOnlyList<DayAmount> days, Func<double, string> format, DateOnly today)
     {
         _days = days;
-        _unit = unit;
+        _format = format;
         _today = today;
         Invalidate();
     }
@@ -43,7 +43,7 @@ internal sealed class DailyBarChart : Control
             return;
         }
 
-        var max = Math.Max(_days.Max(d => d.Meters), 1e-9);
+        var max = Math.Max(_days.Max(d => d.Amount), 1e-9);
         var slot = plot.Width / (float)_days.Count;
         var barWidth = Math.Max(2f, slot * 0.7f);
 
@@ -60,8 +60,8 @@ internal sealed class DailyBarChart : Control
         {
             var day = _days[i];
             var x = plot.Left + i * slot + (slot - barWidth) / 2;
-            var height = (float)(day.Meters / max * plot.Height);
-            if (day.Meters > 0)
+            var height = (float)(day.Amount / max * plot.Height);
+            if (day.Amount > 0)
             {
                 height = Math.Max(height, 2);
             }
@@ -76,10 +76,10 @@ internal sealed class DailyBarChart : Control
                 g.DrawString(label, Font, isToday ? textBrush : dimBrush, labelRect, center);
             }
 
-            if (isToday || day.Meters >= max)
+            if (isToday || day.Amount >= max)
             {
                 var valueRect = new RectangleF(x - slot, plot.Bottom - height - valueHeight - 2, barWidth + 2 * slot, valueHeight);
-                g.DrawString(DistanceFormatter.Format(day.Meters, _unit), Font, textBrush, valueRect, center);
+                g.DrawString(_format(day.Amount), Font, textBrush, valueRect, center);
             }
         }
     }

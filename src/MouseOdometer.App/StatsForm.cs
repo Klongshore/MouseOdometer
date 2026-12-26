@@ -3,13 +3,15 @@ using MouseOdometer.Core;
 
 namespace MouseOdometer.App;
 
-/// <summary>The stats window: headline numbers, the last two weeks, and leaderboards against yourself.</summary>
+/// <summary>The stats window: distance totals and leaderboards, pages scrolled, the cursor heatmap and the road trip.</summary>
 internal sealed class StatsForm : Form
 {
     private const int ChartDays = 14;
     private const int LeaderboardSize = 10;
 
+    private readonly MouseTracker _tracker;
     private readonly Odometer _odometer;
+    private readonly Func<IReadOnlyList<PixelRect>> _monitors;
     private readonly Func<DistanceUnit> _unit;
     private readonly DayOfWeek _firstDayOfWeek;
     private readonly Label _today = ValueLabel();
@@ -20,6 +22,14 @@ internal sealed class StatsForm : Form
     private readonly DailyBarChart _chart = new() { Dock = DockStyle.Fill, Margin = new Padding(8) };
     private readonly ListView _topDays = Leaderboard("Day");
     private readonly ListView _topWeeks = Leaderboard("Week starting");
+    private readonly Label _scrollToday = ValueLabel();
+    private readonly Label _scrollWeek = ValueLabel();
+    private readonly Label _scrollBest = ValueLabel();
+    private readonly Label _scrollTotal = ValueLabel();
+    private readonly Label _scrollBlurb = new() { AutoSize = true, Margin = new Padding(8, 4, 8, 4) };
+    private readonly DailyBarChart _scrollChart = new() { Dock = DockStyle.Fill, Margin = new Padding(8) };
+    private readonly Label _heatmapBlurb = new() { AutoSize = true, Margin = new Padding(8, 8, 8, 4) };
+    private readonly HeatmapControl _heatmap = new() { Dock = DockStyle.Fill, Margin = new Padding(8) };
     private readonly Func<TripState> _trip;
     private readonly Action<Route> _startRoute;
     private readonly Label _tripTitle = new() { AutoSize = true, Margin = new Padding(8, 8, 8, 2) };
@@ -37,15 +47,19 @@ internal sealed class StatsForm : Form
     private readonly ComboBox _routePicker = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, Margin = new Padding(8, 6, 4, 4) };
     private readonly System.Windows.Forms.Timer _refresh = new() { Interval = 1000 };
     private (long Revision, DistanceUnit Unit, DateOnly Today, bool Paused, TripState Trip)? _shown;
+    private (long Revision, DateOnly Today, bool Paused)? _scrollShown;
+    private (long Revision, bool Paused, string Monitors)? _heatmapShown;
     private (TripState Trip, int Reached, DistanceUnit Unit)? _milestonesShown;
     private (TripState Trip, DistanceUnit Unit)? _pickerShown;
     private Font? _bold;
 
     public StatsForm(
-        Odometer odometer, Func<DistanceUnit> unit, DayOfWeek firstDayOfWeek, Icon icon,
+        MouseTracker tracker, Func<IReadOnlyList<PixelRect>> monitors, Func<DistanceUnit> unit, DayOfWeek firstDayOfWeek, Icon icon,
         Func<TripState> trip, Action<Route> startRoute)
     {
-        _odometer = odometer;
+        _tracker = tracker;
+        _odometer = tracker.Odometer;
+        _monitors = monitors;
         _trip = trip;
         _startRoute = startRoute;
         _unit = unit;
@@ -59,16 +73,7 @@ internal sealed class StatsForm : Form
         ClientSize = new Size(660, 660);
         MinimumSize = new Size(520, 520);
 
-        var tiles = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 2, AutoSize = true };
-        for (var i = 0; i < 4; i++)
-        {
-            tiles.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-        }
-
-        AddTile(tiles, 0, "Today", _today);
-        AddTile(tiles, 1, "This week", _week);
-        AddTile(tiles, 2, "Best day", _best);
-        AddTile(tiles, 3, "All time", _total);
+        var tiles = Tiles(_today, _week, _best, _total);
 
         var boards = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2 };
         boards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
@@ -98,6 +103,12 @@ internal sealed class StatsForm : Form
         var tripPage = new TabPage("Road trip") { UseVisualStyleBackColor = true };
         tripPage.Controls.Add(BuildTripPanel());
         tabs.TabPages.Add(statsPage);
+        var scrollPage = new TabPage("Scrolling") { UseVisualStyleBackColor = true };
+        scrollPage.Controls.Add(BuildScrollPanel());
+        var heatmapPage = new TabPage("Heatmap") { UseVisualStyleBackColor = true };
+        heatmapPage.Controls.Add(BuildHeatmapPanel());
+        tabs.TabPages.Add(scrollPage);
+        tabs.TabPages.Add(heatmapPage);
         tabs.TabPages.Add(tripPage);
         Controls.Add(tabs);
 
@@ -107,6 +118,13 @@ internal sealed class StatsForm : Form
     }
 
     public void RefreshStats()
+    {
+        RefreshDistance();
+        RefreshScrolling();
+        RefreshHeatmap();
+    }
+
+    private void RefreshDistance()
     {
         var unit = _unit();
         var log = _odometer.Log;
@@ -142,7 +160,7 @@ internal sealed class StatsForm : Form
         _blurb.Text = $"Today so far is {DistanceFormatter.Compare(todayMeters)}.{recordLine}\n{weekLine}" +
                       (_odometer.Paused ? "\nTracking is paused." : string.Empty);
 
-        _chart.SetData(log.LastDays(today, ChartDays), unit, today);
+        _chart.SetData(log.LastDays(today, ChartDays).Select(d => new DayAmount(d.Date, d.Meters)).ToList(), Fmt, today);
 
         RefreshTrip(unit, today);
 
@@ -150,6 +168,74 @@ internal sealed class StatsForm : Form
         Fill(_topDays, log.TopDays(LeaderboardSize).Select(d => (Date(d.Date), Fmt(d.Meters), d.Date == today)));
         Fill(_topWeeks, log.TopWeeks(LeaderboardSize, _firstDayOfWeek)
             .Select(w => (Date(w.WeekStart), Fmt(w.Meters), w.WeekStart == weekStart)));
+    }
+
+    private Control BuildScrollPanel()
+    {
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(8) };
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.Controls.Add(Tiles(_scrollToday, _scrollWeek, _scrollBest, _scrollTotal), 0, 0);
+        panel.Controls.Add(_scrollBlurb, 0, 1);
+        panel.Controls.Add(Caption($"Last {ChartDays} days"), 0, 2);
+        panel.Controls.Add(_scrollChart, 0, 3);
+        panel.Controls.Add(Caption(
+            $"A page is {ScrollOdometer.LinesPerPage} lines, like a printed letter-size page.\nScrolling up and scrolling down both count."), 0, 4);
+        return panel;
+    }
+
+    private Control BuildHeatmapPanel()
+    {
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(8) };
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        panel.Controls.Add(_heatmapBlurb, 0, 0);
+        panel.Controls.Add(_heatmap, 0, 1);
+        return panel;
+    }
+
+    private void RefreshScrolling()
+    {
+        var pages = _tracker.Scroll.Pages;
+        var today = _odometer.Today;
+        var state = (pages.Revision, today, _tracker.Paused);
+        if (_scrollShown == state)
+        {
+            return;
+        }
+
+        _scrollShown = state;
+        string Fmt(double p) => PageFormatter.Format(p);
+        var todayPages = pages.On(today);
+        _scrollToday.Text = Fmt(todayPages);
+        _scrollWeek.Text = Fmt(pages.WeekTotal(today, _firstDayOfWeek));
+        _scrollBest.Text = pages.BestDay() is { } best ? $"{Fmt(best.Amount)}\n{Date(best.Date)}" : "—";
+        _scrollTotal.Text = Fmt(pages.Total);
+        _scrollBlurb.Text = (todayPages > 0 ? $"Today so far is {PageFormatter.Compare(todayPages)}." : "Nothing scrolled yet today.") +
+                            (_tracker.Paused ? "\nTracking is paused." : string.Empty);
+        _scrollChart.SetData(pages.LastDays(today, ChartDays), Fmt, today);
+    }
+
+    private void RefreshHeatmap()
+    {
+        var heatmap = _tracker.Heatmap;
+        var monitors = _monitors();
+        var state = (heatmap.Revision, _tracker.Paused, string.Join(';', monitors));
+        if (_heatmapShown == state)
+        {
+            return;
+        }
+
+        _heatmapShown = state;
+        _heatmapBlurb.Text =
+            $"{DurationFormatter.Format(heatmap.TotalSeconds)} of cursor time since {Date(heatmap.StartedOn)}. " +
+            "Darker means your cursor spends longer there.\n" +
+            $"A still cursor counts for up to {CursorHeatmap.LongestRest.TotalSeconds:0} seconds. Point at the picture to see a spot's time." +
+            (_tracker.Paused ? "\nTracking is paused." : string.Empty);
+        _heatmap.SetScreens(monitors.Select(heatmap.ScreenAt).ToList());
     }
 
     private Control BuildTripPanel()
@@ -354,6 +440,21 @@ internal sealed class StatsForm : Form
         ForeColor = SystemColors.GrayText,
         Margin = new Padding(8, 8, 8, 2),
     };
+
+    private static TableLayoutPanel Tiles(Label today, Label week, Label best, Label total)
+    {
+        var tiles = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 2, AutoSize = true };
+        for (var i = 0; i < 4; i++)
+        {
+            tiles.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+        }
+
+        AddTile(tiles, 0, "Today", today);
+        AddTile(tiles, 1, "This week", week);
+        AddTile(tiles, 2, "Best day", best);
+        AddTile(tiles, 3, "All time", total);
+        return tiles;
+    }
 
     private static void AddTile(TableLayoutPanel tiles, int column, string caption, Label value)
     {

@@ -19,7 +19,9 @@ internal static class Program
         ApplicationConfiguration.Initialize(); // per-monitor DPI awareness, so the hook sees real pixels
         try
         {
-            using var context = new TrayContext(new JsonOdometerStore(JsonOdometerStore.DefaultPath));
+            using var context = new TrayContext(
+                new JsonOdometerStore(JsonOdometerStore.DefaultPath),
+                new JsonHeatmapStore(JsonHeatmapStore.DefaultPath));
             Application.Run(context);
             return 0;
         }

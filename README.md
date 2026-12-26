@@ -1,7 +1,8 @@
 # Mouse Odometer
 
 A small Windows tray app that counts how far your mouse cursor travels, in miles (or kilometres),
-keeps a total for every day, and ranks your best days and weeks against yourself.
+keeps a total for every day, and ranks your best days and weeks against yourself. It also counts how many
+pages you scroll and draws a heatmap of where on screen your cursor spends its time.
 
 ## Run it on Windows
 
@@ -23,9 +24,26 @@ This repo holds the source only, not ready-made exe files. Build one first (see 
 - **Hover** the tray icon: today's and this week's distance.
 - **Left-click** the icon: the stats window (today, this week, best day, all time, a 14-day bar
   chart, and *Top days* / *Top weeks* leaderboards). Closing the window keeps the app running.
-- **Right-click** the icon: quick totals, **Units** (miles / kilometres), **Pause tracking**,
+- **Right-click** the icon: quick totals including pages scrolled today, **Units** (miles / kilometres), **Pause tracking**,
   **Start with Windows**, **About** (shows each monitor's detected pixels-per-inch and where your data
   lives), and **Exit**.
+
+### Scrolling
+
+The stats window's **Scrolling** tab shows how many pages you've scrolled: today, this week, your best day,
+all time, and a chart of the last 14 days. A page is **54 lines**, like a printed letter-size page (9 inches
+of text at 6 lines to the inch). At Windows' usual 3 lines per wheel notch, that's 18 notches. Scrolling up
+and scrolling down both count; sideways scrolling doesn't.
+
+### Heatmap
+
+The **Heatmap** tab shows your monitors, laid out as they are in Windows, shaded by how long your cursor has
+spent in each part: the darker, the longer. Point at a spot to see its time. A cursor that sits still counts
+for up to 10 seconds at a time, so a mouse parked while you type or step away doesn't drown out everything
+else; scrolling shows you're still there and keeps the time going.
+
+Each monitor's map belongs to its position and resolution. Change either and that monitor starts a new map;
+change back and the old one returns.
 
 ### Road trip
 
@@ -48,7 +66,8 @@ The routes are built into the app, so nothing is downloaded. Stop positions are 
 between stops are close estimates rather than turn-by-turn road measurements.
 
 Your totals are saved every minute, and when you exit, sleep or sign out, to
-`%LOCALAPPDATA%\MouseOdometer\odometer.json`. Delete that file to start over.
+`%LOCALAPPDATA%\MouseOdometer\odometer.json`, and the heatmap to `heatmap.json` beside it. Exit the app and
+delete a file to start that part over. Nothing leaves your PC. **Pause tracking** pauses all of it.
 
 ## How the distance is measured
 
@@ -64,12 +83,17 @@ Your totals are saved every minute, and when you exit, sleep or sign out, to
   is, instead of drawing one long straight line.
 - Days follow your PC's local date. Weeks start on the first day of the week for your Windows region
   setting (Sunday for US English).
+- Scrolling uses your Windows "lines to scroll" setting to turn the wheel's movement into lines. If the
+  wheel is set to scroll one screen at a time, each notch counts as a page. Apps can scroll by their own
+  amounts, so pages are a fair estimate rather than a measurement. Scrolling made by software isn't counted.
 
 ## What was and wasn't tested
 
 The app was built on Linux, where the MSTest and Moq tests of its core logic run. It has also been run on a
 Windows PC, and it works. The automated tests cover only the core logic, not the windows, tray icon,
 mouse hook or monitor size lookup.
+
+The Scrolling and Heatmap tabs, added in version 1.1, haven't been run on Windows yet.
 
 ## Build from source
 
@@ -86,8 +110,9 @@ For the standalone build, add `-p:SelfContained=true -p:EnableCompressionInSingl
 ### Layout
 
 - `src/MouseOdometer.Core` - plain .NET, no Windows calls: the odometer maths (`Odometer`), daily
-  totals, records and leaderboards (`OdometerLog`), road trips (`RoadTrip`, `Routes`), formatting,
-  and the JSON file (`JsonOdometerStore`).
-- `src/MouseOdometer.App` - the Windows part: tray icon and menu, stats window, route map, mouse hook, monitor
+  totals, records and leaderboards (`OdometerLog`), scrolled pages (`ScrollOdometer`), time per spot
+  (`CursorHeatmap`), one switch for pausing them all (`MouseTracker`), road trips (`RoadTrip`, `Routes`), formatting,
+  and the JSON files (`JsonOdometerStore`, `JsonHeatmapStore`).
+- `src/MouseOdometer.App` - the Windows part: tray icon and menu, stats window, route map, heatmap, mouse hook, monitor
   DPI lookup, "start with Windows".
 - `tests/MouseOdometer.Core.Tests` - MSTest + Moq tests for the core.
