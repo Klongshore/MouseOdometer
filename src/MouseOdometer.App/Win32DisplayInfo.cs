@@ -28,19 +28,27 @@ internal sealed class Win32DisplayInfo : IDisplayInfo
     /// <summary>Call when monitors are added, removed, moved or change resolution.</summary>
     public void Invalidate() => _cache.Clear();
 
+    /// <summary>The area of every connected monitor, exactly as <see cref="GetDisplayAt"/> reports it.</summary>
+    public IReadOnlyList<PixelRect> ConnectedBounds() => Screen.AllScreens
+        .Select(screen => GetDisplayAt(CenterOf(screen)).Bounds)
+        .Where(bounds => !bounds.IsEmpty)
+        .Distinct()
+        .ToList();
+
     /// <summary>One line per monitor, for the About box.</summary>
     public IEnumerable<string> DescribeAll()
     {
         foreach (var screen in Screen.AllScreens)
         {
-            var center = new PixelPoint(
-                screen.Bounds.Left + screen.Bounds.Width / 2,
-                screen.Bounds.Top + screen.Bounds.Height / 2);
-            var m = GetDisplayAt(center);
+            var m = GetDisplayAt(CenterOf(screen));
             yield return $"{screen.DeviceName.TrimStart('\\', '.')}: {screen.Bounds.Width}×{screen.Bounds.Height} px, " +
                          $"{m.DpiX:0}×{m.DpiY:0} pixels per inch";
         }
     }
+
+    private static PixelPoint CenterOf(Screen screen) => new(
+        screen.Bounds.Left + screen.Bounds.Width / 2,
+        screen.Bounds.Top + screen.Bounds.Height / 2);
 
     private static DisplayMetrics Describe(nint monitor)
     {

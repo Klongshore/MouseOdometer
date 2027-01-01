@@ -30,6 +30,9 @@ internal sealed class MouseHook : IDisposable
     /// <summary>The cursor moved because of a pen, touch screen or software, which we don't count.</summary>
     public event Action? MovedByOtherInput;
 
+    /// <summary>A real mouse or touchpad scrolled up or down: where the cursor is, and the signed wheel movement.</summary>
+    public event Action<PixelPoint, int>? Scrolled;
+
     public void Dispose()
     {
         if (_handle != 0)
@@ -41,14 +44,22 @@ internal sealed class MouseHook : IDisposable
 
     private nint HookCallback(int nCode, nint wParam, nint lParam)
     {
-        if (nCode >= 0 && wParam == WM_MOUSEMOVE)
+        if (nCode >= 0 && wParam is WM_MOUSEMOVE or WM_MOUSEWHEEL)
         {
             try
             {
                 var info = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
                 var injected = (info.flags & LLMHF_INJECTED) != 0;
                 var penOrTouch = ((ulong)info.dwExtraInfo & PenOrTouchSignatureMask) == PenOrTouchSignature;
-                if (injected || penOrTouch)
+                if (wParam == WM_MOUSEWHEEL)
+                {
+                    if (!injected && !penOrTouch)
+                    {
+                        // The wheel movement is the signed upper half of mouseData.
+                        Scrolled?.Invoke(new PixelPoint(info.pt.X, info.pt.Y), (short)(info.mouseData >> 16));
+                    }
+                }
+                else if (injected || penOrTouch)
                 {
                     MovedByOtherInput?.Invoke();
                 }

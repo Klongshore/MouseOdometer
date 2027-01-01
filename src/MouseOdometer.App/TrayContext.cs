@@ -10,7 +10,9 @@ internal sealed class TrayContext : ApplicationContext
     private static readonly TimeSpan SaveInterval = TimeSpan.FromSeconds(60);
 
     private readonly IOdometerStore _store;
+    private readonly IHeatmapStore _heatmapStore;
     private readonly Win32DisplayInfo _display = new();
+    private readonly MouseTracker _tracker;
     private readonly Odometer _odometer;
     private readonly MouseHook _hook;
     private readonly NotifyIcon _tray;
@@ -22,6 +24,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _todayItem = Info();
     private readonly ToolStripMenuItem _weekItem = Info();
     private readonly ToolStripMenuItem _bestItem = Info();
+    private readonly ToolStripMenuItem _scrollItem = Info();
     private readonly ToolStripMenuItem _milesItem = new("Miles");
     private readonly ToolStripMenuItem _kilometersItem = new("Kilometers");
     private readonly ToolStripMenuItem _pauseItem = new("Pause tracking");
@@ -33,17 +36,24 @@ internal sealed class TrayContext : ApplicationContext
     private bool _tripChanged;
     private int _announcedStops;
     private long _savedRevision;
+    private long _savedPagesRevision;
+    private long _savedHeatmapRevision;
     private bool _unitChanged;
     private StatsForm? _stats;
 
-    public TrayContext(IOdometerStore store)
+    public TrayContext(IOdometerStore store, IHeatmapStore heatmapStore)
     {
         _store = store;
+        _heatmapStore = heatmapStore;
         var saved = store.Load();
         _unit = saved.Unit;
         var log = new OdometerLog(saved.DailyMeters);
         _savedRevision = log.Revision;
         _odometer = new Odometer(_display, TimeProvider.System, log);
+        _tracker = new MouseTracker(
+            _odometer,
+            new ScrollOdometer(TimeProvider.System, new DailyTally(saved.DailyPages)),
+            new CursorHeatmap(_display, TimeProvider.System, heatmapStore.Load()));
 
         // A trip starts the first time the app runs, on the default route.
         if (saved.Trip is { } trip && Routes.All.Any(r => r.Id == trip.RouteId))
@@ -77,8 +87,9 @@ internal sealed class TrayContext : ApplicationContext
         };
 
         _hook = new MouseHook();
-        _hook.Moved += _odometer.RecordMove;
-        _hook.MovedByOtherInput += _odometer.ForgetPosition;
+        _hook.Moved += _tracker.RecordMove;
+        _hook.MovedByOtherInput += _tracker.ForgetPosition;
+        _hook.Scrolled += (point, delta) => _tracker.RecordWheel(point, delta, SystemInformation.MouseWheelScrollLines);
 
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -120,7 +131,7 @@ internal sealed class TrayContext : ApplicationContext
         _kilometersItem.Click += (_, _) => SetUnit(DistanceUnit.Kilometers);
         units.DropDownItems.AddRange(new ToolStripItem[] { _milesItem, _kilometersItem });
 
-        _pauseItem.Click += (_, _) => _odometer.Paused = !_odometer.Paused;
+        _pauseItem.Click += (_, _) => _tracker.Paused = !_tracker.Paused;
         _startupItem.Click += (_, _) => ToggleStartup();
 
         var stats = new ToolStripMenuItem("Show stats…", null, (_, _) => ShowStats()) { Font = new Font(menu.Font, FontStyle.Bold) };
@@ -137,6 +148,7 @@ internal sealed class TrayContext : ApplicationContext
             _todayItem,
             _weekItem,
             _bestItem,
+            _scrollItem,
             _tripItem,
             new ToolStripSeparator(),
             stats,
@@ -161,6 +173,7 @@ internal sealed class TrayContext : ApplicationContext
         _bestItem.Text = best is { } b
             ? $"Best day: {Format(b.Meters)} ({b.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)})"
             : "Best day: none yet";
+        _scrollItem.Text = $"Scrolled today: {PageFormatter.Format(_tracker.Scroll.Pages.On(today))}";
         var progress = CurrentTrip();
         _tripItem.Text = progress.Finished
             ? $"Trip: arrived at {progress.Route.Waypoints[^1].Name}!"
@@ -278,7 +291,8 @@ internal sealed class TrayContext : ApplicationContext
 
     private void ShowStats()
     {
-        _stats ??= new StatsForm(_odometer, () => _unit, _firstDayOfWeek, _windowIcon, () => _trip, StartRoute);
+        _stats ??= new StatsForm(
+            _tracker, _display.ConnectedBounds, () => _unit, _firstDayOfWeek, _windowIcon, () => _trip, StartRoute);
         _stats.Show();
         if (_stats.WindowState == FormWindowState.Minimized)
         {
@@ -294,8 +308,8 @@ internal sealed class TrayContext : ApplicationContext
         var file = _store is JsonOdometerStore json ? json.FilePath : "(not saved)";
         var monitors = string.Join("\n", _display.DescribeAll());
         MessageBox.Show(
-            "Mouse Odometer counts how far your cursor travels on screen, using each monitor's real size.\n\n" +
-            $"Monitors:\n{monitors}\n\nYour totals are saved in:\n{file}",
+            "Mouse Odometer counts how far your cursor travels on screen, using each monitor's real size, how many pages you scroll, and where on screen your cursor spends its time.\n\n" +
+            $"Monitors:\n{monitors}\n\nYour totals are saved in:\n{file}\n\nThe heatmap is saved beside it, in heatmap.json. Nothing leaves this PC.",
             "About Mouse Odometer",
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
@@ -303,15 +317,42 @@ internal sealed class TrayContext : ApplicationContext
 
     private void SaveIfChanged()
     {
-        if (_odometer.Log.Revision == _savedRevision && !_unitChanged && !_tripChanged)
+        SaveTotalsIfChanged();
+        SaveHeatmapIfChanged();
+    }
+
+    private void SaveHeatmapIfChanged()
+    {
+        var heatmap = _tracker.Heatmap;
+        if (heatmap.Revision == _savedHeatmapRevision)
         {
             return;
         }
 
         try
         {
-            _store.Save(new OdometerSnapshot(_unit, _odometer.Log.Snapshot(), _trip));
+            _heatmapStore.Save(heatmap.Snapshot());
+            _savedHeatmapRevision = heatmap.Revision;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Try again at the next save; the heatmap is still in memory.
+        }
+    }
+
+    private void SaveTotalsIfChanged()
+    {
+        var pages = _tracker.Scroll.Pages;
+        if (_odometer.Log.Revision == _savedRevision && pages.Revision == _savedPagesRevision && !_unitChanged && !_tripChanged)
+        {
+            return;
+        }
+
+        try
+        {
+            _store.Save(new OdometerSnapshot(_unit, _odometer.Log.Snapshot(), _trip, pages.Snapshot()));
             _savedRevision = _odometer.Log.Revision;
+            _savedPagesRevision = pages.Revision;
             _unitChanged = false;
             _tripChanged = false;
         }
@@ -324,14 +365,14 @@ internal sealed class TrayContext : ApplicationContext
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
     {
         _display.Invalidate();
-        _odometer.ForgetPosition();
+        _tracker.ForgetPosition();
     }
 
-    private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e) => _odometer.ForgetPosition();
+    private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e) => _tracker.ForgetPosition();
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
-        _odometer.ForgetPosition();
+        _tracker.ForgetPosition();
         if (e.Mode == PowerModes.Suspend)
         {
             SaveIfChanged();

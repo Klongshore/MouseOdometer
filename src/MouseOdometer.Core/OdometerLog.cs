@@ -10,78 +10,39 @@ public readonly record struct WeekTotal(DateOnly WeekStart, double Meters);
 /// </summary>
 public sealed class OdometerLog
 {
-    private readonly Dictionary<DateOnly, double> _days = new();
+    private readonly DailyTally _meters;
 
-    public OdometerLog(IEnumerable<KeyValuePair<DateOnly, double>>? days = null)
-    {
-        if (days is null)
-        {
-            return;
-        }
-
-        foreach (var (date, meters) in days)
-        {
-            Add(date, meters);
-        }
-
-        Revision = 0;
-    }
+    public OdometerLog(IEnumerable<KeyValuePair<DateOnly, double>>? days = null) => _meters = new DailyTally(days);
 
     /// <summary>Goes up every time distance is added, so callers can tell when to save.</summary>
-    public long Revision { get; private set; }
+    public long Revision => _meters.Revision;
 
-    public double TotalMeters => _days.Values.Sum();
+    public double TotalMeters => _meters.Total;
 
-    public void Add(DateOnly date, double meters)
-    {
-        if (!double.IsFinite(meters) || meters <= 0)
-        {
-            return;
-        }
+    public void Add(DateOnly date, double meters) => _meters.Add(date, meters);
 
-        _days[date] = DistanceOn(date) + meters;
-        Revision++;
-    }
-
-    public double DistanceOn(DateOnly date) => _days.TryGetValue(date, out var meters) ? meters : 0;
+    public double DistanceOn(DateOnly date) => _meters.On(date);
 
     public static DateOnly WeekStartFor(DateOnly date, DayOfWeek firstDayOfWeek) =>
-        date.AddDays(-(((int)date.DayOfWeek - (int)firstDayOfWeek + 7) % 7));
+        DailyTally.WeekStartFor(date, firstDayOfWeek);
 
-    public double WeekTotal(DateOnly anyDayInWeek, DayOfWeek firstDayOfWeek)
-    {
-        var start = WeekStartFor(anyDayInWeek, firstDayOfWeek);
-        var end = start.AddDays(7);
-        return _days.Where(d => d.Key >= start && d.Key < end).Sum(d => d.Value);
-    }
+    public double WeekTotal(DateOnly anyDayInWeek, DayOfWeek firstDayOfWeek) =>
+        _meters.WeekTotal(anyDayInWeek, firstDayOfWeek);
 
     public DayTotal? BestDay() => TopDays(1).Cast<DayTotal?>().FirstOrDefault();
 
     /// <summary>Longest days first; ties go to the earlier day, which got there first.</summary>
-    public IReadOnlyList<DayTotal> TopDays(int count) => _days
-        .Where(d => d.Value > 0)
-        .OrderByDescending(d => d.Value)
-        .ThenBy(d => d.Key)
-        .Take(count)
-        .Select(d => new DayTotal(d.Key, d.Value))
-        .ToList();
+    public IReadOnlyList<DayTotal> TopDays(int count) => ToDayTotals(_meters.TopDays(count));
 
     /// <summary>Your weekly leaderboard against yourself: longest weeks first.</summary>
-    public IReadOnlyList<WeekTotal> TopWeeks(int count, DayOfWeek firstDayOfWeek) => _days
-        .Where(d => d.Value > 0)
-        .GroupBy(d => WeekStartFor(d.Key, firstDayOfWeek))
-        .Select(g => new WeekTotal(g.Key, g.Sum(d => d.Value)))
-        .OrderByDescending(w => w.Meters)
-        .ThenBy(w => w.WeekStart)
-        .Take(count)
-        .ToList();
+    public IReadOnlyList<WeekTotal> TopWeeks(int count, DayOfWeek firstDayOfWeek) =>
+        _meters.TopWeeks(count, firstDayOfWeek).Select(w => new WeekTotal(w.Date, w.Amount)).ToList();
 
     /// <summary>The last <paramref name="count"/> days ending today, oldest first, with zero for idle days.</summary>
-    public IReadOnlyList<DayTotal> LastDays(DateOnly today, int count) => Enumerable
-        .Range(0, Math.Max(0, count))
-        .Select(i => today.AddDays(i - count + 1))
-        .Select(date => new DayTotal(date, DistanceOn(date)))
-        .ToList();
+    public IReadOnlyList<DayTotal> LastDays(DateOnly today, int count) => ToDayTotals(_meters.LastDays(today, count));
 
-    public IReadOnlyDictionary<DateOnly, double> Snapshot() => new Dictionary<DateOnly, double>(_days);
+    public IReadOnlyDictionary<DateOnly, double> Snapshot() => _meters.Snapshot();
+
+    private static List<DayTotal> ToDayTotals(IEnumerable<DayAmount> days) =>
+        days.Select(d => new DayTotal(d.Date, d.Amount)).ToList();
 }
